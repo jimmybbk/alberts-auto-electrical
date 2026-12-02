@@ -113,8 +113,47 @@ def paragraphs(text):
     return paras
 
 
+def render_blog_body(text):
+    raw = (text or "").strip()
+    if not raw:
+        return "<p>This project speaks for itself. See the photos below, or call Albert on 0421 667 118 to talk about your build.</p>"
+    if "\n\n" not in raw:
+        paras = paragraphs(raw)
+        return "\n".join(f"<p>{esc(p)}</p>" for p in paras)
+    blocks = []
+    for chunk in re.split(r"\n\s*\n", raw):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if chunk.startswith("### "):
+            blocks.append(f"<h3>{esc(chunk[4:].strip())}</h3>")
+        elif chunk.startswith("## "):
+            blocks.append(f"<h2>{esc(chunk[3:].strip())}</h2>")
+        else:
+            lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
+            if lines and all(ln.startswith("- ") for ln in lines):
+                items = "".join(f"<li>{esc(ln[2:].strip())}</li>" for ln in lines)
+                blocks.append(f"<ul>{items}</ul>")
+            else:
+                blocks.append(f"<p>{esc(' '.join(lines))}</p>")
+    return "\n".join(blocks)
+
+
 def excerpt(text, n=150):
-    t = text.strip()
+    raw = (text or "").strip()
+    if "\n\n" in raw:
+        kept = []
+        for chunk in re.split(r"\n\s*\n", raw):
+            c = chunk.strip()
+            if not c or c.startswith("#"):
+                continue
+            lines = [ln[2:].strip() if ln.startswith("- ") else ln.strip() for ln in c.splitlines() if ln.strip()]
+            kept.append(" ".join(lines))
+            if len(" ".join(kept)) >= n:
+                break
+        t = " ".join(kept)
+    else:
+        t = raw
     return (t[: n - 1].rsplit(" ", 1)[0] + "…") if len(t) > n else t
 
 
@@ -493,8 +532,7 @@ def build_blog_post(b, idx):
     route = b["slug"]
     img = img_local("blog", b["slug"], b["image"])
     img_tag = img if img.startswith("http") else asset(route, img)
-    paras = paragraphs(b.get("text", "")) or ["This project speaks for itself. See the photos below, or call Albert on 0421 667 118 to talk about your build."]
-    body = "\n".join(f"<p>{esc(p)}</p>" for p in paras)
+    body = render_blog_body(b.get("text", ""))
     # inline figures: dedupe size variants of the same base photo, local only
     seen_bases = set()
     extra = []
@@ -502,7 +540,10 @@ def build_blog_post(b, idx):
         base = re.sub(r"-\d+x\d+(?=\.[a-z]+$)", "", i)
         if base in seen_bases:
             continue
-        local = INLINE_IMAGES.get(i, "")
+        if i.startswith("assets/") and os.path.exists(os.path.join(ROOT, i)):
+            local = i
+        else:
+            local = INLINE_IMAGES.get(i, "")
         if not local:
             continue  # never hotlink; skip if the download failed
         seen_bases.add(base)
